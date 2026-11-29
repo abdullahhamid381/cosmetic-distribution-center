@@ -32,6 +32,7 @@
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   padding-block: 2mm;
+  padding-inline: 6mm;
 }
 
 .invoice-print-slot-body { position: relative; }
