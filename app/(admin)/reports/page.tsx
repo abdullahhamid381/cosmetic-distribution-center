@@ -1,4 +1,4 @@
-import {reportRoi,roiLabel} from '@/lib/report-roi';
+import {partnerProfitShares,reportRoi,roiLabel} from '@/lib/report-roi';
 ﻿import {requireRole} from '@/lib/auth';
 import {query} from '@/lib/db';
 import {money,formatDate} from '@/lib/utils';
@@ -20,6 +20,7 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  const monthly=data?monthlyInvoiceSummary(data,!filters.shop):null;
  const roi=data?reportRoi({sales:data.profitSales,gross:data.gross,expenses:filters.shop?0:data.expenses,pending:data.profitPending,brokerFull:data.brokerCommission.allocation,brokerReleased:data.brokerCommission.earned}):null;
  const documentParams=new URLSearchParams({shop:filters.shop,from:filters.from,to:filters.to,product:filters.product});
+ const projectedPartnerShares=roi?partnerProfitShares(roi.expectedProfit):[];
  const exportParams=new URLSearchParams({kind:'report',shop:filters.shop,from:filters.from,to:filters.to});
  const summary=new Map<string,{name:string;original:number;received:number;returns:number;remaining:number;count:number}>();
  const months=new Map<string,{original:number;received:number;returns:number;remaining:number}>();
@@ -76,6 +77,18 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  {roi&&<><div className="stats-grid section-gap"><div className="card stat"><div className="stat-top">Cost investment after returns</div><strong>{money(roi.investment)}</strong><small>Selected product costs{!filters.shop?' plus business expenses':''}.</small></div><div className="card stat"><div className="stat-top">ROI if all customers pay</div><strong className={roi.expectedProfit<0?'money-negative':'money-positive'}>{roiLabel(roi.expectedRoi)}</strong><small>Net profit after full broker commission divided by cost investment.</small></div><div className="card stat"><div className="stat-top">ROI from payments received</div><strong className={roi.receivedProfit<0?'money-negative':'money-positive'}>{roiLabel(roi.receivedRoi)}</strong><small>Net profit after released broker commission divided by cost investment.</small></div></div><p className="card-sub">ROI = net profit after broker commission / (product costs after returns{!filters.shop?' + expenses':''}) x 100. N/A means no cost investment is recorded. Product costs use the full, manufacturing-only or box-only cost selected on each invoice.</p></>}
  <div className="notice section-gap">Net outstanding customer balance <b>{money(data.profitPending)}</b>. Profit also deducts broker commission: the full retail share if all customers pay, or the share released on payments received.</div>
  {data.gross-data.profitPending-(filters.shop?0:data.expenses)-data.brokerCommission.earned<0&&<p className="card-sub">The received-payment figure is negative because money collected has not yet covered the costs shown here.</p>}
+ {roi&&!filters.shop&&<details className="section-gap"><summary>Partner profit shares</summary>
+ <p className="card-sub">Both scenarios deduct product costs and business expenses for the selected dates. Received profit deducts released broker commission. Projected profit deducts the full broker commission.</p>
+ <div className="table-wrap"><table>
+ <thead><tr><th scope="col">Profit breakdown</th><th scope="col">From payments received</th><th scope="col">If all customers pay</th></tr></thead>
+ <tbody>
+ <tr><th scope="row">Net profit</th><td>{money(roi.receivedProfit)}</td><td>{money(roi.expectedProfit)}</td></tr>
+ {partnerProfitShares(roi.receivedProfit).map(({partner,percent,amount},index)=><tr key={partner}>
+ <th scope="row">Partner {partner} ({percent}%)</th><td>{money(amount)}</td><td>{money(projectedPartnerShares[index].amount)}</td>
+ </tr>)}
+ </tbody></table></div>
+ <p className="card-sub">Partner shares are zero in any scenario with zero or negative net profit.</p>
+ </details>}
  {filters.shop&&<p className="card-sub">Business expenses are not assigned to individual shops, so they are not deducted in this store view.</p>}
  <details className="section-gap"><summary>See the calculation</summary><div className="metric-list section-gap">
  {!filters.shop&&<div className="metric-row"><span>Local sales after returns</span><b>{money(data.local.sales)}</b></div>}
