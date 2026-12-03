@@ -15,6 +15,52 @@ test('rejects impossible dates, reversed ranges, and invalid store IDs',()=>{
  assert.equal(reportFilters({shop:'2',from:'2026-10-21',to:'2026-10-21'}).error,'');
  assert.equal(reportFilters({to:'2026-10-21'}).error,'');
 });
+test('report reads on a shared transaction client do not overlap',async()=>{
+ const {businessReport,reportFilters}=reportModule();
+ let active=0,calls=0;
+ await businessReport(reportFilters({}),async()=>{
+  assert.equal(active,0);
+  active++;
+  calls++;
+  await Promise.resolve();
+  active--;
+  return [];
+ });
+ assert.equal(calls,8);
+});
+test('today and month collections include receipts on sales before the selected period',async()=>{
+ const h=reportModule((sql,args)=>{
+  if(sql.includes('FROM payments p'))return [
+   {amount:'5000',payment_date:'2026-12-03'},
+   {amount:'3000',payment_date:'2026-12-02'},
+  ].filter(payment=>payment.payment_date>=args[1]&&payment.payment_date<=args[2]);
+  return [];
+ });
+ for(const [from,expected] of [['2026-12-03',5000],['2026-12-01',8000]]){
+  const report=await h.businessReport(h.reportFilters({from,to:'2026-12-03'}));
+  assert.equal(report.totals.received,0);
+  assert.equal(report.periodNetCollections,expected);
+ }
+});
+test('net collections include local payments and deduct shop refunds by transaction date',async()=>{
+ const h=reportModule(sql=>sql.includes('AS local_collections')?[{shop_refunds:'150',local_collections:'400'}]:[]);
+ const report=await h.businessReport(h.reportFilters({from:'2026-12-01',to:'2026-12-03'}));
+ assert.equal(report.periodNetCollections,250);
+ const adjustments=h.calls.find(call=>call.sql.includes('AS local_collections'));
+ assert.match(adjustments.sql,/p.payment_date >= \$2/);
+ assert.match(adjustments.sql,/r.transaction_date >= \$2/);
+});
+test('paid invoice return credit stays separate from open invoice balances and collectible profit',async()=>{
+ const h=reportModule(sql=>sql.includes('SELECT i.*')?[
+  {total:'1000',paid_total:'1000',credit_total:'250',remaining:'0',shop_credit_due:'250'},
+  {total:'800',paid_total:'400',credit_total:'0',remaining:'400',shop_credit_due:'0'},
+ ]:[]);
+ const data=await h.businessReport(h.reportFilters({}));
+ assert.equal(data.shopCreditDue,250);
+ assert.equal(data.totals.returns,250);
+ assert.equal(data.totals.remaining,400);
+ assert.equal(data.profitPending,400);
+});
 test('invoice balance reconciles original minus received minus returns',async()=>{
  const h=reportModule(sql=>sql.includes('SELECT i.*')?[{total:'27195.00',paid_total:'10000.00',credit_total:'9065.00',remaining:'8130.00'},{total:'1000.00',paid_total:'200.00',credit_total:'0.00',remaining:'800.00'}]:sql.includes('SELECT p.id,p.name')?[{gross:'9330.00'}]:sql.includes('FROM expenses')?[{id:'7',amount:'300.00',title:'Fuel',category:'Transport',expense_date:'2026-10-20',recorded_by:'Owner'}]:[]);
  const result=await h.businessReport(h.reportFilters({shop:'2',from:'2026-10-01',to:'2026-10-31'}));

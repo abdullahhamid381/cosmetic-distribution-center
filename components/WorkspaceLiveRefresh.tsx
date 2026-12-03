@@ -35,13 +35,18 @@ export function WorkspaceLiveRefresh() {
     }
 
     const onResume = () => refresh(5000);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) refresh(0);
+    };
     const timer = window.setInterval(() => refresh(refreshEvery), refreshEvery);
     document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('pageshow', onPageShow);
     window.addEventListener('focus', onResume);
     window.addEventListener('online', onResume);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onResume);
       window.removeEventListener('online', onResume);
     };

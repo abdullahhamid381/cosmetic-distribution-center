@@ -4,7 +4,12 @@ const fs=require('node:fs');
 const ts=require('typescript');
 const {PDFDocument}=require('pdf-lib');
 function load(file,dependencies={}){const result={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(name=>dependencies[name]||require(name),result);return result;}
-const {reportDocument,monthlyInvoiceSummary}=load('lib/report-document.ts',{'./utils':load('lib/utils.ts'),'./report-roi':load('lib/report-roi.ts')});
+const {reportFilters:realFilters}=load('lib/report-data.ts',{
+ './db':{},'./shop-broker':load('lib/shop-broker.ts'),'./invoice-discount':load('lib/invoice-discount.ts'),
+ './shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),
+});
+const {money}=load('lib/utils.ts');
+const {combinedSalesSummary,reportDocument,monthlyInvoiceSummary}=load('lib/report-document.ts',{'./utils':{money},'./report-roi':load('lib/report-roi.ts')});
 const {reportPdf}=load('lib/report-pdf.ts');
 const {reportDocx}=load('lib/report-docx.ts');
 test('monthly summary combines both channels and includes months with only local sales',()=>{
@@ -43,6 +48,27 @@ const data={
  productDetails:[{invoice_no:'INV-000001',issue_date:'2026-10-23',shop_name:'Haq Bahoo Cosmetics',name:'Glanze Serum',sku:'GS-01',batch_number:'BATCH-2026-001',units:30,returned_units:0,trade_unit_price:897,dispatch_unit_price:897,net_value:26910,trade_dispatch_cost:26910,trade_return_cost:0,unit_cost:440,net_cost:13200}],
 };
 const filters={shop:'',from:'2026-10-01',to:'2026-10-23',product:'',error:''};
+test('combined report matches dashboard totals with returns, refunds and a local balance',()=>{
+ const source={
+  ...data,
+  totals:{original:218177.97,returns:1953,received:49293.61,remaining:168884.36},
+  local:{sales:100.07,cost:50,received:100,due:0.07,refundDue:0},
+  localSales:[],shopRefunded:1953,periodShopRefunds:1953,periodNetCollections:47440.61,profitSales:216325.04,profitPending:168884.43,
+  shopGross:90499.97,gross:90550.04,expenses:30800,brokerCommission:{allocation:418.50,earned:418.50},
+ };
+ const summary=combinedSalesSummary(source);
+ const report=reportDocument(source,filters,'All stores','Owner');
+ const rows=new Map(report.tables.find(table=>table.title==='3. Combined Shop and Local Customer Report').rows);
+ for(const [label,value,expected] of [
+  ['Total net sales',summary.netSales,'Rs. 216,325.04'],
+  ['Total net collections',summary.netCollections,'Rs. 47,440.61'],
+  ['Total customer balances due',summary.balancesDue,'Rs. 168,884.43'],
+  ['Net profit / loss if all customers pay',summary.expectedProfit,'Rs. 59,331.54'],
+ ]){
+  assert.equal(money(value),expected);
+  assert.equal(rows.get(label),expected);
+ }
+});
 const model=reportDocument(data,filters,'All stores','Business Owner',new Date('2026-10-23T05:30:00Z'));
 
 test('export model preserves report totals, dates and all register rows',()=>{
@@ -77,7 +103,7 @@ test('Word generates an actual DOCX archive',async()=>{
 
 test('monthly closing PDF and Word preserve prior and current balance detail',async()=>{
  const helpers=load('lib/monthly-statement.ts');
- const {monthlyReportDocument}=load('lib/monthly-report-document.ts',{'./utils':load('lib/utils.ts'),'./monthly-financials':load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':helpers})});
+ const {monthlyReportDocument}=load('lib/monthly-report-document.ts',{'./utils':load('lib/utils.ts'),'./monthly-financials':load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':helpers})});
  const statements=helpers.buildMonthlyStatements([
   {id:'1',invoice_no:'INV-PREVIOUS',shop_id:'1',shop_name:'Haq Bahoo Cosmetics',issue_date:'2026-09-10',original:'30000',opening:'20000',received:'5000',credits:'0',closing:'15000'},
   {id:'2',invoice_no:'INV-CURRENT',shop_id:'1',shop_name:'Haq Bahoo Cosmetics',issue_date:'2026-10-10',original:'26910',opening:'0',received:'3000',credits:'0',closing:'23910'},
@@ -94,7 +120,6 @@ test('monthly closing PDF and Word preserve prior and current balance detail',as
 
 test('download route validates format and filters before generating a document',async()=>{
  const {NextRequest}=require('next/server');let reads=0;
- const realFilters=load('lib/report-data.ts',{'./db':{},'./shop-broker':load('lib/shop-broker.ts'),'./invoice-discount':load('lib/invoice-discount.ts')}).reportFilters;
  const {GET}=load('app/api/reports/download/route.ts',{
   '@/lib/auth':{requireRole:async()=>({name:'Owner'})},'@/lib/db':{query:async()=>[]},
   '@/lib/report-data':{reportFilters:realFilters,businessReport:async()=>{reads++;return data;}},
@@ -107,7 +132,6 @@ test('download route validates format and filters before generating a document',
 
 test('download route returns correct file formats and preserves selected filters',async()=>{
  const {NextRequest}=require('next/server');
- const realFilters=load('lib/report-data.ts',{'./db':{},'./shop-broker':load('lib/shop-broker.ts'),'./invoice-discount':load('lib/invoice-discount.ts')}).reportFilters;
  const {GET}=load('app/api/reports/download/route.ts',{
   '@/lib/auth':{requireRole:async()=>({name:'Owner'})},'@/lib/db':{query:async sql=>sql.includes('shop_name')?[{shop_name:'Store One'}]:[{id:'2'}]},
   '@/lib/report-data':{reportFilters:realFilters,businessReport:async filters=>{assert.equal(filters.shop,'1');assert.equal(filters.product,'2');assert.equal(filters.from,'2026-10-01');return data;}},

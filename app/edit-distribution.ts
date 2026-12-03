@@ -55,7 +55,7 @@ export async function editDistribution(form:FormData){
   });
   const total=outgoing.reduce((s,l)=>s+l.total,0),subtotal=outgoing.reduce((s,l)=>s+cents(l.retail)*l.quantity,0);
   if(total<cents(Number(invoice.paid_total)+Number(invoice.credit_total)))throw Error('Invoice total cannot be less than payments and credits already applied.');
-  const previous=(await tx.query('SELECT COALESCE(SUM(total-paid_total-credit_total),0) AS due FROM invoices WHERE shop_id=$1 AND id<>$2',[shopId,id])).rows[0];
+  const previous=(await tx.query('SELECT COALESCE(SUM(GREATEST(0,total-paid_total-credit_total)),0) AS due FROM invoices WHERE shop_id=$1 AND id<>$2',[shopId,id])).rows[0];
   if(Number(shop.credit_limit)>0&&cents(Number(previous.due))+total-cents(Number(invoice.paid_total))>cents(Number(shop.credit_limit)))throw Error('Shop credit limit exceeded.');
   for(const [batchId,b] of batches){
    const delta=(oldQty.get(batchId)||0)-(newQty.get(batchId)||0);

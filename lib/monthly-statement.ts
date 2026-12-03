@@ -1,4 +1,4 @@
-export type MonthlyInvoice={id:string;invoice_no:string;shop_id:string;shop_name:string;issue_date:string;original:string;opening:string;received:string;credits:string;closing:string};
+export type MonthlyInvoice={id:string;invoice_no:string;shop_id:string;shop_name:string;issue_date:string;original:string;opening:string;received:string;credits:string;refunds?:string;closing:string};
 export type MonthlyStatement={shopId:string;shopName:string;month:string;opening:number;savedOpening:number|null;openingAdjustment:number;currentSales:number;previousReceived:number;currentReceived:number;previousCredits:number;currentCredits:number;previousRemaining:number;currentRemaining:number;closing:number;invoices:MonthlyInvoice[]};
 const cents=(v:string|number)=>Math.round(Number(v)*100);
 export function monthlyRange(month:string,now=new Date()){

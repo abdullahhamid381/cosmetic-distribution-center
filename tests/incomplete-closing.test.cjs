@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript');
 function load(file,deps={}){const out={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX}}).outputText)(name=>deps[name]||require(name),out);return out;}
-const service=load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':load('lib/monthly-statement.ts')});
+const service=load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':load('lib/monthly-statement.ts')});
 test('missing, null and malformed saved registers normalize safely without live data substitution',()=>{
  const live=service.collectionClosing({expenses:[{reference:'EXP-LIVE',amount:999}],goods:[],payments:[],returns:[],from:'2026-10-01',through:'2026-10-23'});
  for(const input of [undefined,null,{netProfit:-100},{expenses:null,goods:{},returns:null}]){

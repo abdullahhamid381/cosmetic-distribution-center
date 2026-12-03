@@ -13,7 +13,7 @@ export function invoiceFilterQuery(input:InvoiceFilterInput) {
  const read=(key:keyof InvoiceFilterInput)=>typeof input[key]==='string'?input[key]!.trim():'';
  const filters={month:read('month'),week:read('week'),shop:read('shop'),from:read('from'),to:read('to'),status:read('status'),q:read('q'),sort:read('sort')||'newest'};
  const validDate=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
- const statuses:Record<string,string>={pending:'i.total>i.paid_total+i.credit_total',unpaid:'i.paid_total=0 AND i.total>i.credit_total',partial:'i.paid_total>0 AND i.total>i.paid_total+i.credit_total',settled:'i.total=i.paid_total+i.credit_total',overdue:'i.due_date<CURRENT_DATE AND i.total>i.paid_total+i.credit_total'};
+ const statuses:Record<string,string>={pending:'i.total>i.paid_total+i.credit_total',unpaid:'i.paid_total=0 AND i.total>i.credit_total',partial:'i.paid_total>0 AND i.total>i.paid_total+i.credit_total',settled:'i.total<=i.paid_total+i.credit_total',overdue:'i.due_date<CURRENT_DATE AND i.total>i.paid_total+i.credit_total'};
  const sorts:Record<string,string>={newest:'i.issue_date DESC,i.id DESC',oldest:'i.issue_date ASC,i.id ASC',due:'i.due_date ASC,i.id ASC',balance:'(i.total-i.paid_total-i.credit_total) DESC,i.id DESC',amount:'i.total DESC,i.id DESC'};
  let error='';
  if(filters.month&&(!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(filters.month)))error='Choose a valid invoice month.';

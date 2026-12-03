@@ -82,7 +82,8 @@ test('customer pending combines with shop pending, recovers on payment and close
 test('broker account shows invoice-level deductions and reconciled negative balance',async()=>{
  const shopLogic=load('lib/shop-broker.ts'),salesLogic=load('lib/sales-team.ts');
  const brokerPage=load('app/(admin)/sales-team/brokers/page.tsx',{
-  '@/components/BrokerPayoutTable':{BrokerPayoutTable:()=>null},'@/components/PaymentReceiptInput':{PaymentReceiptInput:()=>null},'@/lib/broker-payment-time':load('lib/broker-payment-time.ts'),'@/lib/auth':{requireRole:async()=>({role:'ACCOUNTS'})},
+  '@/components/BrokerPayoutTable':{BrokerPayoutTable:()=>null},'@/components/BrokerPayoutAmountFields':{BrokerPayoutAmountFields:()=>null},
+  '@/components/PaymentReceiptInput':{PaymentReceiptInput:()=>null},'@/lib/broker-payment-time':load('lib/broker-payment-time.ts'),'@/lib/auth':{requireRole:async()=>({role:'ACCOUNTS'})},
   '@/lib/db':{query:async sql=>sql.includes('SELECT b.*')?[{id:9,full_name:'Example Broker',phone:'',email:'',commission_pct:20,active:true,paid:25}]:[{broker_id:9,broker_source:'SALES',amount:25,payment_date:'2026-10-26'}]},
   '@/lib/sales-team-data':{customerOrders:async()=>[{id:'12',broker_id:9,broker_name:'Example Broker',customer_name:'Unpaid Customer',status:'DELIVERED',retail_total:1000,shipping_charge:0,collected:700,product_cost:100,courier_cost:0,shipping_cost:0,return_cost:0,commission_pct:20,commission_basis:'RETAIL',broker_pct:20}]},
   '@/lib/shop-broker-data':{shopBrokerInvoices:async()=>[]},'@/lib/shop-broker':shopLogic,'@/lib/sales-team':salesLogic,'@/lib/utils':load('lib/utils.ts'),

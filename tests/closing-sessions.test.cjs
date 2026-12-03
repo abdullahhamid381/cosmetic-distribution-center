@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript');
 function load(file,deps={}){const out={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(name=>deps[name]||require(name),out);return out;}
 const period=load('lib/closing-period.ts'),monthly=load('lib/monthly-statement.ts');
-const finance=load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':monthly});
+const finance=load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':monthly});
 const sessions=load('lib/closing-sessions.ts',{'./db':{},'./closing-period':period,'./monthly-closing':{},'./monthly-financials':finance});
 test('custom periods use inclusive Pakistan dates across months and leap days',()=>{
  const r=period.closingPeriod('2024-02-29','2024-03-02',new Date('2024-03-02T20:00:00Z'));assert.equal(r.cutoff,'2024-03-03');
@@ -23,7 +23,7 @@ test('invoice classification uses session start, including previous invoices in 
 });
 test('custom financial SQL uses exact start and following-day cutoff without recharging old goods',async()=>{
  const calls=[];
- const f=load('lib/monthly-financials.ts',{'./monthly-statement':monthly,'./db':{query:async(sql,args)=>{calls.push({sql,args});return sql.includes('AS opening_result')?[{opening_result:-70}]:[];}}});
+ const f=load('lib/monthly-financials.ts',{'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':monthly,'./db':{query:async(sql,args)=>{calls.push({sql,args});return sql.includes('AS opening_result')?[{opening_result:-70}]:[];}}});
  const result=await f.monthlyFinancials('2020-09',null,undefined,{from:'2020-09-16',to:'2020-10-05',previousResult:-70});
  assert.equal(result.from,'2020-09-16');assert.equal(result.through,'2020-10-05');assert.equal(result.closingResult,-70);assert.equal(result.netGoodsCost,0);
  assert.deepEqual(calls[0].args,['2020-09-16','2020-10-06',null]);assert.deepEqual(calls[2].args,['2020-09-16','2020-10-06']);

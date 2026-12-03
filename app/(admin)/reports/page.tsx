@@ -1,4 +1,4 @@
-import {partnerProfitShares,reportRoi,roiLabel} from '@/lib/report-roi';
+import {reportRoi,roiLabel} from '@/lib/report-roi';
 ﻿import {requireRole} from '@/lib/auth';
 import {query} from '@/lib/db';
 import {money,formatDate} from '@/lib/utils';
@@ -6,7 +6,7 @@ import {businessReport,reportFilters} from '@/lib/report-data';
 import Link from 'next/link';
 import {ReportWorkspace} from '@/components/ReportWorkspace';
 import {ReportAnalytics} from '@/components/ReportAnalytics';
-import {monthlyInvoiceSummary,salesProfitSections} from '@/lib/report-document';
+import {monthlyInvoiceSummary,partnerProfitSection,salesProfitSections} from '@/lib/report-document';
 import {Download, FileText, SlidersHorizontal, ReceiptText, Wallet, RotateCcw, Clock3, ArrowUpRight, ChartNoAxesCombined} from 'lucide-react';
 
 export default async function Reports({searchParams}:{searchParams:Promise<{shop?:string;from?:string;to?:string;product?:string;view?:string}>}) {
@@ -20,7 +20,7 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  const monthly=data?monthlyInvoiceSummary(data,!filters.shop):null;
  const roi=data?reportRoi({sales:data.profitSales,gross:data.gross,expenses:filters.shop?0:data.expenses,pending:data.profitPending,brokerFull:data.brokerCommission.allocation,brokerReleased:data.brokerCommission.earned}):null;
  const documentParams=new URLSearchParams({shop:filters.shop,from:filters.from,to:filters.to,product:filters.product});
- const projectedPartnerShares=roi?partnerProfitShares(roi.expectedProfit):[];
+ const partnerProfit=roi&&data&&!filters.shop?partnerProfitSection(roi,data.totals.remaining,data.brokerCommission.allocation,data.brokerCommission.earned):null;
  const exportParams=new URLSearchParams({kind:'report',shop:filters.shop,from:filters.from,to:filters.to});
  const summary=new Map<string,{name:string;original:number;received:number;returns:number;remaining:number;count:number}>();
  const months=new Map<string,{original:number;received:number;returns:number;remaining:number}>();
@@ -68,6 +68,8 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  <p className="notice">Expenses follow their own expense date. Store and product filters do not restrict these entries.{filters.shop?' These business expenses are not deducted from this store profit view.':''}</p>
  <div className="table-wrap"><table><thead><tr><th>Voucher / Date</th><th>Expense</th><th>Category</th><th>Notes / References</th><th>Recorded by</th><th className="align-right">Amount</th><th>Receipt / Voucher</th></tr></thead><tbody>{data.expenseDetails.map(e=><tr key={e.id}><td><span className="mono">EXP-{e.id}</span><div className="muted">{formatDate(e.expense_date)}</div></td><td className="table-name">{e.title}</td><td><span className="badge pending">{e.category}</span></td><td>{e.note||'No notes recorded'}</td><td>{e.recorded_by}</td><td className="align-right money-negative">{money(e.amount)}</td><td><Link className="btn outline" href={`/expenses/${e.id}/print`}>Open voucher</Link></td></tr>)}</tbody>{data.expenseDetails.length>0&&<tfoot><tr><td colSpan={5}><b>Total expenses in selected dates</b></td><td className="align-right"><b>{money(data.expenses)}</b></td><td/></tr></tfoot>}</table>{!data.expenseDetails.length&&<div className="empty">No expenses recorded in this date range.</div>}</div></section>
  </section><section id="report-panel-profit" role="tabpanel" aria-labelledby="report-tab-profit" className="report-panel" data-panel="profit">
+ {data.shopRefunded>0&&<div className="notice section-gap">Refunds recorded against selected invoices <b>{money(data.shopRefunded)}</b>. <Link href="/payments#refund-history">View refund history</Link></div>}
+ {data.shopCreditDue>0&&<div className="notice section-gap">Shop credit due from paid invoice returns <b>{money(data.shopCreditDue)}</b>.</div>}
  <div id="profit-details">{!filters.shop&&salesProfitSections(data).map(section=><section className="card section-gap" key={section.title}><h2>{section.title}</h2>{section.note&&<p className="card-sub">{section.note}</p>}<div className="table-wrap"><table><thead><tr><th scope="col">Measure</th><th scope="col" className="align-right">Amount</th></tr></thead><tbody>{section.rows.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td className="align-right">{value}</td></tr>)}</tbody></table></div></section>)}</div>
  <section className="card section-gap"><h2>{filters.shop?'Shop Profit Analysis':'Combined ROI and Profit Breakdown'}</h2><p className="card-sub">Based on the selected dates. {!filters.shop&&<>Includes shop invoices and local customer sales. </>} Product costs, broker commission{!filters.shop?' and expenses':''} are already deducted.</p>
  <div className="columns section-gap">
@@ -77,17 +79,15 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  {roi&&<><div className="stats-grid section-gap"><div className="card stat"><div className="stat-top">Cost investment after returns</div><strong>{money(roi.investment)}</strong><small>Selected product costs{!filters.shop?' plus business expenses':''}.</small></div><div className="card stat"><div className="stat-top">ROI if all customers pay</div><strong className={roi.expectedProfit<0?'money-negative':'money-positive'}>{roiLabel(roi.expectedRoi)}</strong><small>Net profit after full broker commission divided by cost investment.</small></div><div className="card stat"><div className="stat-top">ROI from payments received</div><strong className={roi.receivedProfit<0?'money-negative':'money-positive'}>{roiLabel(roi.receivedRoi)}</strong><small>Net profit after released broker commission divided by cost investment.</small></div></div><p className="card-sub">ROI = net profit after broker commission / (product costs after returns{!filters.shop?' + expenses':''}) x 100. N/A means no cost investment is recorded. Product costs use the full, manufacturing-only or box-only cost selected on each invoice.</p></>}
  <div className="notice section-gap">Net outstanding customer balance <b>{money(data.profitPending)}</b>. Profit also deducts broker commission: the full retail share if all customers pay, or the share released on payments received.</div>
  {data.gross-data.profitPending-(filters.shop?0:data.expenses)-data.brokerCommission.earned<0&&<p className="card-sub">The received-payment figure is negative because money collected has not yet covered the costs shown here.</p>}
- {roi&&!filters.shop&&<details className="section-gap"><summary>Partner profit shares</summary>
- <p className="card-sub">Both scenarios deduct product costs and business expenses for the selected dates. Received profit deducts released broker commission. Projected profit deducts the full broker commission.</p>
+ {partnerProfit&&<details className="section-gap"><summary>{partnerProfit.title}</summary>
+ <div className="actions section-gap"><Link className="btn" href="/reports/partners">Track and record partner payouts</Link></div>
+ <p className="card-sub">{partnerProfit.note}</p>
  <div className="table-wrap"><table>
- <thead><tr><th scope="col">Profit breakdown</th><th scope="col">From payments received</th><th scope="col">If all customers pay</th></tr></thead>
+ <thead><tr>{partnerProfit.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>
  <tbody>
- <tr><th scope="row">Net profit</th><td>{money(roi.receivedProfit)}</td><td>{money(roi.expectedProfit)}</td></tr>
- {partnerProfitShares(roi.receivedProfit).map(({partner,percent,amount},index)=><tr key={partner}>
- <th scope="row">Partner {partner} ({percent}%)</th><td>{money(amount)}</td><td>{money(projectedPartnerShares[index].amount)}</td>
- </tr>)}
+ {partnerProfit.rows.map(([label,...amounts])=><tr key={label}><th scope="row">{label}</th>
+ {amounts.map((amount,index)=><td key={partnerProfit.headers[index+1]}>{amount}</td>)}</tr>)}
  </tbody></table></div>
- <p className="card-sub">Partner shares are zero in any scenario with zero or negative net profit.</p>
  </details>}
  {filters.shop&&<p className="card-sub">Business expenses are not assigned to individual shops, so they are not deducted in this store view.</p>}
  <details className="section-gap"><summary>See the calculation</summary><div className="metric-list section-gap">
@@ -99,10 +99,10 @@ export default async function Reports({searchParams}:{searchParams:Promise<{shop
  <div className="metric-row"><span>Less: broker commission on retail after returns</span><b>{money(data.brokerCommission.allocation)}</b></div>
  <div className="metric-row"><span>My net profit if all customers pay</span><b>{money(data.gross-(filters.shop?0:data.expenses)-data.brokerCommission.allocation)}</b></div>
  <div className="metric-row"><span>Less: money still owed</span><b>{money(data.profitPending)}</b></div>
- <div className="metric-row"><span>Add back: broker commission not yet released</span><b>{money(data.brokerCommission.allocation-data.brokerCommission.earned)}</b></div>
- <div className="metric-row"><span>Broker commission released on payments received</span><b>{money(data.brokerCommission.earned)}</b></div>
+ <div className="metric-row"><span>Add back: broker commission not yet earned</span><b>{money(data.brokerCommission.allocation-data.brokerCommission.earned)}</b></div>
+ <div className="metric-row"><span>Broker commission earned on payments received</span><b>{money(data.brokerCommission.earned)}</b></div>
  <div className="metric-row"><span>My net profit from payments received</span><b>{money(data.gross-data.profitPending-(filters.shop?0:data.expenses)-data.brokerCommission.earned)}</b></div>
- </div></details><h3 className="section-gap">Broker commission by invoice</h3><p className="card-sub">Uses the same store and invoice dates as this profit report. Commission is deducted once; broker payouts settle it and are not an additional expense.</p><div className="table-wrap section-gap"><table><thead><tr><th>Invoice / shop</th><th>Broker</th><th>Retail after returns</th><th>Broker %</th><th>Full retail commission</th><th>Commission released</th><th>Not yet released</th></tr></thead><tbody>{data.brokerDetails.map(i=><tr key={i.id}><td><Link href={'/invoices/'+i.id}>{i.invoice_no}</Link><br/>{i.shop_name}</td><td>{i.broker_name}</td><td>{money(i.retail)}</td><td>{Number(i.broker_pct).toFixed(2)}%</td><td>{money(i.allocation)}</td><td>{money(i.earned)}</td><td>{money(i.allocation-i.earned)}</td></tr>)}</tbody></table>{!data.brokerDetails.length&&<div className="empty">No broker commission on these invoices.</div>}</div></section>
+ </div></details><h3 className="section-gap">Broker commission by invoice</h3><p className="card-sub">Uses the same store and invoice dates as this profit report. Commission is deducted once; broker payouts settle it and are not an additional expense.</p><div className="table-wrap section-gap"><table><thead><tr><th>Invoice / shop</th><th>Broker</th><th>Retail after returns</th><th>Broker %</th><th>Full retail commission</th><th>Commission earned</th><th>Not yet earned</th></tr></thead><tbody>{data.brokerDetails.map(i=><tr key={i.id}><td><Link href={'/invoices/'+i.id}>{i.invoice_no}</Link><br/>{i.shop_name}</td><td>{i.broker_name}</td><td>{money(i.retail)}</td><td>{Number(i.broker_pct).toFixed(2)}%</td><td>{money(i.allocation)}</td><td>{money(i.earned)}</td><td>{money(i.allocation-i.earned)}</td></tr>)}</tbody></table>{!data.brokerDetails.length&&<div className="empty">No broker commission on these invoices.</div>}</div></section>
  </section><section id="report-panel-products" role="tabpanel" aria-labelledby="report-tab-products" className="report-panel" data-panel="products">
  <section id="product-details" className="card section-gap"><h2>Product dispatch and returns</h2><form method="get" action="/reports#product-details" className="inline-form section-gap">
  <input type="hidden" name="view" value="products"/><input type="hidden" name="shop" value={filters.shop}/><input type="hidden" name="from" value={filters.from}/><input type="hidden" name="to" value={filters.to}/>

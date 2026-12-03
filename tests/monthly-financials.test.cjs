@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript');
 function load(file,deps={}){const out={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(name=>deps[name]||require(name),out);return out;}
 const helper=load('lib/monthly-statement.ts');
-const service=load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':helper});
+const service=load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':helper});
 const goods=[{invoice:'INV-NEW',date:'2020-09-12',shop:'Shop',product:'Serum',batch:'B1',quantity:30,unitCost:440,totalCost:13200,sales:26910}];
 const expenses=[{reference:'EXP-1',date:'2020-09-15',title:'Rent',category:'Rent',note:'Receipt 123',staff:'Owner',amount:13000}];
 const payments=[{id:'1',reference:'PAY-1',date:'2020-09-16',shop:'Shop',method:'CASH',bankReference:'',note:'Previous invoice payment',staff:'Owner',amount:8000,invoices:'INV-OLD'}];
@@ -15,6 +15,29 @@ test('returns reverse goods cost while reducing revenue, including older invoice
 });
 test('shop contribution does not deduct all unallocated business expenses',()=>{
  const f=service.financialTotals(goods,[],expenses,payments,'1');assert.equal(f.businessExpenses,13000);assert.equal(f.deductedExpenses,0);assert.equal(f.netProfit,-5200);
+});
+test('monthly closing includes shop refund and reversal movements in period and opening totals',async()=>{
+ const client={query:async(sql)=>{
+  if(sql.includes('AS opening_result')){
+   assert.match(sql,/SUM\(r.signed_amount\)/);
+   assert.match(sql,/r.transaction_date<\$1::date/);
+   return {rows:[{opening_result:'-75.00'}]};
+  }
+  if(sql.includes('FROM payments p')){
+   assert.match(sql,/shop_refund_reversal/);
+   assert.match(sql,/r.transaction_date >= \$1::date AND r.transaction_date < \$2::date/);
+   return {rows:[
+    {id:'1',amount:'5000.00'},
+    {id:'shop_refund-1',amount:'-300.00'},
+    {id:'shop_refund_reversal-2',amount:'75.00'},
+   ]};
+  }
+  return {rows:[]};
+ }};
+ const result=await service.monthlyFinancials('2020-09','1',client);
+ assert.equal(result.received,4775);
+ assert.equal(result.openingResult,-75);
+ assert.equal(result.closingResult,4700);
 });
 test('expense-only months produce a loss and no invented receipts or sales',()=>{
  const f=service.financialTotals([],[],expenses,[],null);assert.equal(f.netProfit,-13000);assert.equal(f.sales,0);assert.equal(f.received,0);
@@ -33,7 +56,7 @@ test('legacy saved figures use collection logic without rewriting captured data'
  const adjusted=service.collectionClosing(saved,{...saved,openingResult:-1000});assert.equal(adjusted.netProfit,-18200);assert.equal(adjusted.closingResult,-19200);assert.equal(saved.netProfit,710);
 });
 test('queries preserve date limits and keep expenses independent of shop filter',async()=>{
- const calls=[];const f=load('lib/monthly-financials.ts',{'./monthly-statement':helper,'./db':{query:async(sql,args)=>{calls.push({sql,args});return [];}}});
+ const calls=[];const f=load('lib/monthly-financials.ts',{'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':helper,'./db':{query:async(sql,args)=>{calls.push({sql,args});return [];}}});
  await f.monthlyFinancials('2020-09','1');
  assert.equal(calls.length,5);for(const call of calls)assert.deepEqual(call.args,call.sql.includes('AS opening_result')?['2020-09-01','1','2020-08-01']:call.sql.includes('FROM expenses e')?['2020-09-01','2020-10-01']:['2020-09-01','2020-10-01','1']);
  assert.match(calls[0].sql,/ii.unit_cost/);assert.ok(!calls[0].sql.includes('p.manufacturer_price'));

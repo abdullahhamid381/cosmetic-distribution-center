@@ -46,6 +46,7 @@ export async function payBrokerCommission(_:DepartmentFormState,f:FormData){retu
   if(receipt)await saveBrokerPayoutReceipt(tx,Number(row.id),receipt,user.id);
   await tx.query("INSERT INTO audit_logs(user_id,action,entity,entity_id,details) VALUES($1,'PAYOUT','broker_commission_payout',$2,$3)",[user.id,row.id,JSON.stringify({broker_id:id,amount:value,broker_source:source,payment_date:day,payment_time:time,balance_before:account.netBalance,balance_after:(Math.round(account.netBalance*100)-Math.round(value*100))/100,receipt_attached:!!receipt})]);
  });
+ revalidatePath('/dashboard');
 });}
 
 export async function attachBrokerPayoutReceipt(_:DepartmentFormState,f:FormData){return run(async()=>{

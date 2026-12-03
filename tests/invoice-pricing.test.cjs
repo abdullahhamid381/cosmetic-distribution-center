@@ -4,6 +4,17 @@ function load(file,dependencies={}) {
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,{module:mod,exports:mod.exports,require:name=>dependencies[name]??require(name),FormData,console});
  return mod.exports;
 }
+test('custom dispatch dates are saved separately from the invoice issue date',async()=>{
+ const h=harness(),form=saleForm(20);
+ form.set('dispatch_date','2026-11-15');
+ await assert.rejects(h.actions.createSale(form),e=>e.location==='/invoices/4');
+ assert.equal(h.calls.find(c=>c.sql.startsWith('INSERT INTO deliveries')).args[3],'2026-11-15');
+ assert.equal(h.calls.find(c=>c.sql.startsWith('INSERT INTO invoices')).args[2],'2026-11-18');
+ const invalid=harness();
+ form.set('dispatch_date','2026-11-19');
+ assert.match((await invalid.actions.submitSale({},form)).error,/future/);
+ assert.equal(invalid.calls.length,0);
+});
 function harness() {
  const calls=[];
  const db={transaction:async fn=>fn({query:async(sql,args)=>{

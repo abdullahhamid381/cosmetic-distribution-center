@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   status TEXT NOT NULL DEFAULT 'DISPATCHED' CHECK(status IN ('DISPATCHED','DELIVERED','PARTIAL')),
   recipient_name TEXT,
   tracking_note TEXT,
+  dispatch_date DATE,
   created_by BIGINT REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   delivered_at TIMESTAMPTZ
@@ -138,7 +139,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   note TEXT,
   created_by BIGINT REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT invoice_balance_valid CHECK(paid_total + credit_total <= total)
+  CONSTRAINT invoice_balance_valid CHECK(paid_total <= total AND credit_total <= total)
 );
 CREATE TABLE IF NOT EXISTS invoice_items (
   id BIGSERIAL PRIMARY KEY,

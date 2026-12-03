@@ -17,6 +17,7 @@ function harness(respond,user={id:1,role:'ADMIN'}) {
   'next/cache':{revalidatePath:()=>{}},
   '@/lib/auth':{requireRole:async(...roles)=>{if(!roles.includes(user.role))throw new Error('Forbidden');return user;}},
   '@/lib/db':{transaction:async fn=>fn({query:async(sql,args)=>{queries.push({sql,args});const rows=respond(sql,args)||[];return {rows,rowCount:rows.length};}})},
+  '@/lib/closing-period':load('lib/closing-period.ts'),
   '@/lib/records':load('lib/records.ts'),
   '@/lib/utils':load('lib/utils.ts'),
   '@/lib/product-pricing':load('lib/product-pricing.ts'),
@@ -31,11 +32,16 @@ async function remove(h,entity,id=2) {
  throw new Error('Expected redirect');
 }
 test('payment deletion reverses each allocation before removing the receipt',async()=>{
- const h=harness(sql=>sql.startsWith('SELECT * FROM payments')?[{id:2,amount:'30.00'}]:sql.startsWith('SELECT * FROM payment_allocations')?[{invoice_id:5,amount:'10.00'},{invoice_id:6,amount:'20.00'}]:[]);
+ const h=harness(sql=>sql.startsWith('SELECT * FROM payments')?[{id:2,amount:'30.00'}]:sql.startsWith('SELECT * FROM payment_allocations')?[{invoice_id:5,amount:'10.00'},{invoice_id:6,amount:'20.00'}]:sql.startsWith('UPDATE invoices')?[{}]:[]);
  assert.equal(await remove(h,'payments'),'/payments');
  const updates=h.queries.filter(q=>q.sql.startsWith('UPDATE invoices'));
  assert.equal(updates.length,2);assert.deepEqual(updates.map(q=>Array.from(q.args)),[['10.00',5],['20.00',6]]);
  assert.ok(h.queries.findIndex(q=>q.sql.startsWith('DELETE FROM payments'))>h.queries.findIndex(q=>q.sql.startsWith('DELETE FROM payment_allocations')));
+});
+test('payment removal refuses to invalidate a recorded refund',async()=>{
+ const h=harness(sql=>sql.startsWith('SELECT * FROM payments')?[{id:2,amount:'30.00'}]:sql.startsWith('SELECT * FROM payment_allocations')?[{invoice_id:5,amount:'30.00'}]:[]);
+ assert.match(decodeURIComponent(await remove(h,'payments')),/Reverse the related shop refund/);
+ assert.ok(!h.queries.some(q=>q.sql.startsWith('DELETE FROM payment_allocations')));
 });
 test('invoice with payments cannot be deleted or restore stock twice',async()=>{
  const h=harness(sql=>sql==='SELECT * FROM invoices WHERE id=$1 FOR UPDATE'?[{id:2,paid_total:10,credit_total:0}]:sql.includes('UNION ALL')?[{id:3}]:[]);

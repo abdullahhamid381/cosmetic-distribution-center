@@ -9,6 +9,7 @@ import {records} from '@/lib/records';
 import {integer,required,str,dateISO,amount} from '@/lib/utils';
 import {readPaymentReceipt,savePaymentReceipt} from '@/lib/payment-receipts';
 import {nextStoreInvoiceNumber} from '@/lib/store-invoice-number';
+import {pakistanToday} from '@/lib/closing-period';
 
 const archivedEntities=['products','shops','warehouses','staff'];
 
@@ -62,6 +63,10 @@ export async function saveRecord(form:FormData) {
    values.landed_cost=(Math.round(Number(values.manufacturer_price)*100)+Math.round(Number(values.box_cost)*100))/100;
   }
   if(entity==='batches'&&values.manufacture_date&&values.expiry_date&&String(values.manufacture_date)>=String(values.expiry_date))throw new Error('Expiry date must follow manufacturing date');
+  if(entity==='deliveries'){
+   const dispatchDate=String(values.dispatch_date);
+   if(new Date(dispatchDate).toISOString().slice(0,10)!==dispatchDate||dispatchDate>pakistanToday())throw new Error('Enter a valid dispatch date on or before today.');
+  }
   if(entity==='staff') {
    values.email=String(values.email).toLowerCase();
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.email)))throw new Error('Enter a valid email');
@@ -156,7 +161,11 @@ export async function deleteRecord(form:FormData) {
    await moveToTrash(tx,entity,id,user.id,config.table,relatedSql);
    if(entity==='payments') {
     const allocations=(await tx.query('SELECT * FROM payment_allocations WHERE payment_id=$1 ORDER BY invoice_id',[id])).rows;
-    for(const allocation of allocations)await tx.query('UPDATE invoices SET paid_total=paid_total-$1 WHERE id=$2',[allocation.amount,allocation.invoice_id]);
+    for(const allocation of allocations){
+     const result=await tx.query(`UPDATE invoices SET paid_total=paid_total-$1 WHERE id=$2
+      AND refunded_total<=GREATEST(0,paid_total-$1+credit_total-total)`,[allocation.amount,allocation.invoice_id]);
+     if(!result.rowCount)throw new Error('Reverse the related shop refund before removing this payment.');
+    }
     await tx.query('DELETE FROM payment_allocations WHERE payment_id=$1',[id]);
     await audit(tx,user.id,'REVERSE_ALLOCATIONS',entity,id,{allocations});
    }
@@ -168,7 +177,9 @@ export async function deleteRecord(form:FormData) {
      if(!batch)throw new Error('Not enough stock in the original batch to reverse this return');
      await tx.query("INSERT INTO stock_movements(batch_id,product_id,warehouse_id,movement_type,quantity_delta,reference_type,reference_id,note,created_by) VALUES($1,$2,$3,'ADJUSTMENT',$4,'RETURN_CANCELLATION',$5,'Sales return reversed',$6)",[batch.id,batch.product_id,batch.warehouse_id,-Number(item.quantity),id,user.id]);
     }
-    await tx.query('UPDATE invoices SET credit_total=credit_total-$1 WHERE id=$2',[row.total_credit,row.invoice_id]);
+    const result=await tx.query(`UPDATE invoices SET credit_total=credit_total-$1 WHERE id=$2
+     AND refunded_total<=GREATEST(0,paid_total+credit_total-$1-total)`,[row.total_credit,row.invoice_id]);
+    if(!result.rowCount)throw new Error('Reverse the related shop refund before removing this return.');
     await tx.query('DELETE FROM sales_return_items WHERE return_id=$1',[id]);
     await audit(tx,user.id,'REVERSE_RETURN',entity,id,{items});
    }
@@ -217,7 +228,7 @@ async function restoreInvoice(tx:PoolClient,trashId:number,uid:number) {
  const shop=shops.find(shop=>String(shop.id)===record.shop_id);
  if(!shop?.active)throw new Error('Restore or enable the shop first.');
  const [credit]=(await tx.query(`SELECT $2::numeric>0 AND
-  COALESCE(SUM(total-paid_total-credit_total),0)+$3::numeric>$2::numeric AS exceeded
+  COALESCE(SUM(GREATEST(0,total-paid_total-credit_total)),0)+$3::numeric>$2::numeric AS exceeded
   FROM invoices WHERE shop_id=$1`,[shop.id,shop.credit_limit,record.total])).rows;
  if(credit.exceeded)throw new Error('Restoring this invoice would exceed the shop credit limit.');
  if(record.warehouse_id&&!(await tx.query('SELECT id FROM warehouses WHERE id=$1 AND active FOR SHARE',[record.warehouse_id])).rowCount)
@@ -264,7 +275,7 @@ async function restorePayment(tx:PoolClient,trashId:number) {
 async function restoreReturn(tx:PoolClient,trashId:number,id:string,uid:number) {
  const result=await tx.query(`UPDATE invoices i SET credit_total=i.credit_total+r.total_credit FROM record_trash t
   CROSS JOIN LATERAL jsonb_populate_record(NULL::sales_returns,t.snapshot->'record') r
-  WHERE t.id=$1 AND i.id=r.invoice_id AND i.shop_id=r.shop_id AND i.total-i.paid_total-i.credit_total>=r.total_credit`,[trashId]);
+  WHERE t.id=$1 AND i.id=r.invoice_id AND i.shop_id=r.shop_id AND i.total-i.credit_total>=r.total_credit`,[trashId]);
  if(!result.rowCount)throw new Error('The original invoice is missing, has changed shops, or no longer has enough balance for this credit.');
  const {rows:items}=await tx.query(`SELECT ii.batch_id::text,i.quantity,ii.id AS item_id,
   ii.quantity-COALESCE((SELECT SUM(quantity) FROM sales_return_items WHERE invoice_item_id=ii.id),0) AS returnable

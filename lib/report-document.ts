@@ -1,4 +1,4 @@
-import {reportRoi,roiLabel} from './report-roi';
+import {partnerProfitShares,reportRoi,roiLabel} from './report-roi';
 import type {businessReport,reportFilters} from './report-data';
 import {money} from './utils';
 
@@ -12,7 +12,36 @@ const date=(value:unknown)=>value?String(value).slice(0,10):'—';
 
 const percentage=(value:unknown)=>value===null||value===undefined||String(value).trim()===''||!Number.isFinite(Number(value))?'Not recorded':Number(value).toFixed(2)+'%';
 
+export function partnerProfitSection(roi:ReturnType<typeof reportRoi>,shopBalance:number,brokerFull:number,brokerReleased:number):ReportTable{
+ const cents=(amount:number)=>Math.round(amount*100);
+ const additional=(cents(shopBalance)-cents(brokerFull)+cents(brokerReleased))/100;
+ const profits=[roi.receivedProfit,(cents(roi.receivedProfit)+cents(additional))/100,roi.expectedProfit];
+ const scenarios=profits.map(partnerProfitShares);
+ return {
+  title:'Partner profit shares',
+  note:'Shop balance still to collect: '+cash(shopBalance)+'. Additional broker commission on full shop collection: '+cash((cents(brokerFull)-cents(brokerReleased))/100)+'. Additional net profit if all shops pay: '+cash(additional)+'. The shops-only projection keeps current local customer collections. All scenarios deduct product costs and business expenses. Partner shares apply to positive net profit.',
+  headers:['Profit breakdown','From payments received','If all shops pay','If all customers pay'],
+  widths:[28,24,24,24],
+  rows:[['Net profit',...profits.map(cash)],...scenarios[0].map(({partner,percent},index)=>[
+   `Partner ${partner} (${percent}%)`,...scenarios.map(shares=>cash(shares[index].amount)),
+  ])],
+ };
+}
+
+export function combinedSalesSummary(data:Awaited<ReturnType<typeof businessReport>>){
+ const profit=reportRoi({sales:data.profitSales,gross:data.gross,expenses:data.expenses,
+  pending:data.profitPending,brokerFull:data.brokerCommission.allocation,brokerReleased:data.brokerCommission.earned});
+ return {
+  netSales:data.profitSales,
+  netCollections:data.periodNetCollections,
+  balancesDue:data.totals.remaining+data.local.due,
+  expectedProfit:profit.expectedProfit,
+  receivedProfit:profit.receivedProfit,
+ };
+}
+
 export function salesProfitSections(data:Awaited<ReturnType<typeof businessReport>>):ReportTable[]{
+ const combined=combinedSalesSummary(data);
  const shopSales=data.totals.original-data.totals.returns;
  const localProfit=data.local.sales-data.local.cost;
  const expenses=data.expenses;
@@ -30,13 +59,14 @@ export function salesProfitSections(data:Awaited<ReturnType<typeof businessRepor
    ['Customer balance due',data.local.due],['Refunds due',data.local.refundDue],
    ['Profit / loss on local sales',localProfit],['Profit / loss from payments received',data.local.received-data.local.cost],
   ])},
-  {title:'3. Combined Shop and Local Customer Report',headers,widths,rows:rows([
-   ['Total net sales',data.profitSales],['Total costs after returns',data.profitSales-data.gross],
-   ['Total net collections',data.totals.received+data.local.received],['Total customer balances due',data.totals.remaining+data.local.due],
-   ['Refunds due',data.local.refundDue],['Business expenses',expenses],
+  {title:'3. Combined Shop and Local Customer Report',headers,widths,note:'Net collections and shop refunds follow their transaction dates, including transactions on older sales. Sales, balances, and profit follow the dates of the original sales.',rows:rows([
+   ['Total net sales',combined.netSales],['Total costs after returns',data.profitSales-data.gross],
+   ['Shop refunds paid in period',data.periodShopRefunds],
+   ['Total net collections',combined.netCollections],['Total customer balances due',combined.balancesDue],
+   ['Refunds due',data.local.refundDue+(data.shopCreditDue??0)],['Business expenses',expenses],
    ['Broker commission on all sales',data.brokerCommission.allocation],['Broker commission released',data.brokerCommission.earned],
-   ['Net profit / loss if all customers pay',data.gross-expenses-data.brokerCommission.allocation],
-   ['Net profit / loss from payments received',data.gross-data.profitPending-expenses-data.brokerCommission.earned],
+   ['Net profit / loss if all customers pay',combined.expectedProfit],
+   ['Net profit / loss from payments received',combined.receivedProfit],
   ])},
  ];
 }
@@ -89,6 +119,8 @@ export function reportDocument(data:Awaited<ReturnType<typeof businessReport>>,f
   generated:new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Karachi',dateStyle:'medium',timeStyle:'short'}).format(now)+' PKT',preparedBy,
   metrics:[{label:'Original invoice amount',value:cash(data.totals.original)},{label:'Payments allocated to invoices',value:cash(data.totals.received)},{label:'Return credits against invoices',value:cash(data.totals.returns)},{label:'Outstanding invoice balance',value:cash(data.totals.remaining)},{label:'Invoices in selection',value:String(data.invoices.length)},{label:'Stores with invoices',value:String(stores.size)},{label:'Cost investment after returns',value:cash(roi.investment)},{label:localIncluded?'ROI if all customers pay':'ROI if all shops pay',value:roiLabel(roi.expectedRoi)},{label:'ROI from payments received',value:roiLabel(roi.receivedRoi)}],
   notes:[
+   ...(data.shopRefunded>0?['Refunds paid against the selected invoices: '+cash(data.shopRefunded)+'.']:[]),
+   ...(data.shopCreditDue>0?['Shop credit due from paid invoice returns: '+cash(data.shopCreditDue)+'. This amount is tracked separately from invoice balances to collect.']:[]),
    'ROI = net profit after broker commission divided by product costs after returns plus applicable expenses, multiplied by 100. N/A means zero recorded cost investment. Broker payouts are not deducted twice.',
    'All monetary amounts are in Pakistani rupees (PKR). Both filter dates are inclusive. Blank dates mean an open-ended range.',
    'Invoice balances use invoice issue dates. Allocated payments and return credits include activity recorded to date, including after the selected invoice period. Return credits reduce debt; they are not cash refunds.',
@@ -98,6 +130,7 @@ export function reportDocument(data:Awaited<ReturnType<typeof businessReport>>,f
   ],
   tables:[
    ...(!filters.shop&&data.local?salesProfitSections(data):[]),
+   ...(!filters.shop?[partnerProfitSection(roi,Number(data.totals.remaining),broker.allocation,broker.earned)]:[]),
    ...(!filters.shop&&data.local?[{title:'Local Customer Sales Summary',headers:['Measure','Value'],widths:[70,30],rows:[['Sales recorded',String(data.localSales?.length??0)],['Net sales',cash(data.local.sales)],['Costs',cash(data.local.cost)],['Profit / loss',cash(data.local.sales-data.local.cost)],['Net collected',cash(data.local.received)],['Customer balance due',cash(data.local.due)],['Refunds due',cash(data.local.refundDue)]]}]:[]),
    ...(!filters.shop&&data.localSales?[{title:'Local Customer Sales',note:'Sale dates follow the report filter. Net collections include refunds recorded to date. A negative balance is a refund due.',headers:['Sale / Date','Customer / Status','Sale amount','Net sales','Costs','Net collected','Balance','Profit / loss'],widths:[13,19,11,11,11,12,11,12],rows:data.localSales.map(sale=>[`CO-${sale.id}\n${sale.date}`,[sale.customer,sale.phone,sale.status,sale.products].filter(Boolean).join('\n'),cash(sale.original),cash(sale.sales),cash(sale.cost),cash(sale.received),cash(sale.balance),cash(sale.profit)])}]:[]),
    {title:'Store balance summary',headers:['Store','Invoices','Invoiced','Received','Returns','Remaining'],widths:[25,7,17,17,17,17],rows:[...stores.values()].map(s=>[s.name,String(s.count),cash(s.original),cash(s.received),cash(s.returns),cash(s.remaining)])},

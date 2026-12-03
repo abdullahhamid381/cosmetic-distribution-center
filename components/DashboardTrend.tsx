@@ -41,11 +41,11 @@ export function DashboardTrend({activity, daily, allTime}: {
       <div className="overview-panel-heading">
         <div><h2>Shop sales &amp; collections</h2><p>{allTime ? 'Latest six months' : daily ? 'Daily activity' : 'Monthly activity'} · PKR</p></div>
       </div>
-      <div className="overview-legend"><span><i className="sales"/>Invoiced sales</span><span><i className="collections"/>Payments received</span></div>
+      <div className="overview-legend"><span><i className="sales"/>Invoiced sales</span><span><i className="collections"/>Net shop collections</span></div>
       {range && selected ? (
         <>
           <div className="overview-chart-reading" aria-live="polite">
-            <strong>{selected.label}</strong><span>Sales <b>{money(selected.sales)}</b></span><span>Payments <b>{money(selected.collected)}</b></span>
+            <strong>{selected.label}</strong><span>Sales <b>{money(selected.sales)}</b></span><span>Net collections <b>{money(selected.collected)}</b></span>
           </div>
           <div className="overview-chart">
             <div className="overview-axis" aria-hidden="true">{ticks.map(tick => <span key={tick} style={{bottom:`${position(tick)}%`}}>{compact.format(tick)}</span>)}</div>
@@ -54,7 +54,7 @@ export function DashboardTrend({activity, daily, allTime}: {
                 <div className="overview-gridlines" aria-hidden="true">{ticks.map(tick => <div key={tick} className={Math.abs(tick) < step / 100 ? 'zero' : ''} style={{bottom:`${position(tick)}%`}}/>)}</div>
                 {points.map((point, index) => (
                   <button type="button" key={point.bucket} className="overview-bucket" aria-pressed={point.bucket === selected.bucket}
-                    aria-label={`${point.label}, invoiced sales ${money(point.sales)}, payments received ${money(point.collected)}`}
+                    aria-label={`${point.label}, invoiced sales ${money(point.sales)}, net shop collections ${money(point.collected)}`}
                     onClick={() => setActive(point.bucket)}>
                     {([['sales', point.sales], ['collections', point.collected]] as const).map(([series, value]) => (
                       <i key={series} className={series} style={{bottom:`${position(Math.min(0,value))}%`,height:`${Math.abs(value) / range * 100}%`}}/>
@@ -65,9 +65,9 @@ export function DashboardTrend({activity, daily, allTime}: {
               </div>
             </div>
           </div>
-          <p className="overview-note">Sales use invoice dates. Payments use receipt dates and may apply to earlier invoices.</p>
+          <p className="overview-note">Sales use invoice dates. Net collections use payment and refund dates and can include earlier invoices.</p>
         </>
-      ) : <div className="overview-empty overview-chart-empty"><BarChart3 size={27} aria-hidden="true"/>No invoiced sales or receipts in the chart period.</div>}
+      ) : <div className="overview-empty overview-chart-empty"><BarChart3 size={27} aria-hidden="true"/>No invoiced sales or net collection activity in the chart period.</div>}
     </section>
   );
 }

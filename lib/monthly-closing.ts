@@ -15,14 +15,25 @@ export async function liveMonthlyStatements(month:string,shopId:string|null=null
    SELECT invoice_id,SUM(total_credit) FILTER(WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date<$1::date) AS before_month,
     SUM(total_credit) FILTER(WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date >= $1::date) AS in_month
    FROM sales_returns WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date<$2::date GROUP BY invoice_id
+  ), refund_activity AS (
+   SELECT invoice_id,refund_date AS day,amount FROM shop_refunds WHERE refund_date<$2::date
+   UNION ALL
+   SELECT invoice_id,(reversed_at AT TIME ZONE 'Asia/Karachi')::date,-amount
+   FROM shop_refunds WHERE (reversed_at AT TIME ZONE 'Asia/Karachi')::date<$2::date
+  ), refunded AS (
+   SELECT invoice_id,SUM(amount) FILTER(WHERE day<$1::date) AS before_month,
+    SUM(amount) FILTER(WHERE day >= $1::date) AS in_month
+   FROM refund_activity GROUP BY invoice_id
   ), activity AS (
    SELECT i.id::text,i.invoice_no,i.shop_id::text,s.shop_name,to_char(i.issue_date,'YYYY-MM-DD') AS issue_date,i.total::text AS original,
-    CASE WHEN i.issue_date<$1::date THEN i.total-COALESCE(p.before_month,0)-COALESCE(r.before_month,0) ELSE 0 END AS opening,
+    CASE WHEN i.issue_date<$1::date THEN i.total-COALESCE(p.before_month,0)-COALESCE(r.before_month,0)+COALESCE(f.before_month,0) ELSE 0 END AS opening,
     COALESCE(p.in_month,0) AS received,COALESCE(r.in_month,0) AS credits,
-    i.total-COALESCE(p.before_month,0)-COALESCE(p.in_month,0)-COALESCE(r.before_month,0)-COALESCE(r.in_month,0) AS closing
+    COALESCE(f.in_month,0) AS refunds,
+    i.total-COALESCE(p.before_month,0)-COALESCE(p.in_month,0)-COALESCE(r.before_month,0)-COALESCE(r.in_month,0)+COALESCE(f.before_month,0)+COALESCE(f.in_month,0) AS closing
    FROM invoices i JOIN shops s ON s.id=i.shop_id LEFT JOIN paid p ON p.invoice_id=i.id LEFT JOIN credited r ON r.invoice_id=i.id
+   LEFT JOIN refunded f ON f.invoice_id=i.id
    WHERE i.issue_date<$2::date AND ($3::bigint IS NULL OR i.shop_id=$3)
-  ) SELECT * FROM activity WHERE issue_date >= $1::text OR opening<>0 OR received<>0 OR credits<>0 OR closing<>0 ORDER BY shop_name,issue_date,id`,[range.start,range.cutoff,shopId]),
+  ) SELECT * FROM activity WHERE issue_date >= $1::text OR opening<>0 OR received<>0 OR credits<>0 OR refunds<>0 OR closing<>0 ORDER BY shop_name,issue_date,id`,[range.start,range.cutoff,shopId]),
   run<{shop_id:string;snapshot:MonthlyStatement}>('SELECT shop_id::text,snapshot FROM public.monthly_closings WHERE month_start=$1::date AND ($2::bigint IS NULL OR shop_id=$2)',[range.previousMonth+'-01',shopId]),
   run<{scope_key:string;snapshot:{statements:MonthlyStatement[]}}>('SELECT scope_key::text,snapshot FROM public.monthly_closing_documents WHERE month_start=$1::date AND scope_key IN (0,$2::bigint) ORDER BY scope_key',[range.previousMonth+'-01',shopId||'0']),
  ]);

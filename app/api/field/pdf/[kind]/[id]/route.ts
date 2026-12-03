@@ -19,7 +19,7 @@ async function invoiceDetails(tx: PoolClient, shopId: string, ids: string[],
   legacyNumbers: string[] = [], recordedAt: Date|null = null): Promise<ReportTable[]> {
   if (!ids.length && !legacyNumbers.length) return [];
   const {rows:invoices} = await tx.query(`SELECT i.id,i.invoice_no,i.subtotal,i.discount_total,i.total,
-    i.paid_total,i.credit_total,i.total-i.paid_total-i.credit_total AS balance,
+    i.paid_total,i.credit_total,i.refunded_total,GREATEST(0,i.total-i.paid_total-i.credit_total) AS balance,
     i.issue_date::text AS issue_date,i.due_date::text AS due_date,${invoiceSlipNumberSql} AS slip_number,
     items.lines
     FROM invoices i LEFT JOIN deliveries d ON d.id=i.delivery_id
@@ -39,7 +39,7 @@ async function invoiceDetails(tx: PoolClient, shopId: string, ids: string[],
   return invoices.map(invoice=>({
     title:'Invoice '+(invoice.invoice_no || '#'+invoice.id),
     barcode:invoiceBarcode(invoiceSlipCode(invoice.issue_date,invoice.slip_number),Number(invoice.id)),
-    note:`Issued ${invoice.issue_date}  ·  Due ${invoice.due_date}`,
+    note:`Issued ${invoice.issue_date}  ·  Due ${invoice.due_date}`+(Number(invoice.refunded_total)>0?' | Refunds paid '+money(invoice.refunded_total):''),
     invoiceTotals:{
       subtotal:money(invoice.subtotal),discount:money(invoice.discount_total),total:money(invoice.total),
       paid:money(invoice.paid_total),credits:money(invoice.credit_total),balance:money(invoice.balance),
@@ -96,7 +96,7 @@ export async function GET(_:Request,{params}:{params:Promise<{kind:string;id:str
       document = {title:'Sales invoice '+invoice.invoice_no,scope:invoice.shop_name,period:invoice.date,generated,preparedBy:'',
         storeCode:invoice.store_code,
         metrics:[{label:'Invoice total',value:money(invoice.total)},{label:'Paid',value:money(invoice.paid_total)},
-          {label:'Balance due',value:money(Number(invoice.total)-Number(invoice.paid_total)-Number(invoice.credit_total))}],
+          {label:'Balance due',value:money(Math.max(0,Number(invoice.total)-Number(invoice.paid_total)-Number(invoice.credit_total)))}],
         notes:['Payment due '+invoice.due_date,'Return credits '+money(invoice.credit_total)],
         tables:await invoiceDetails(tx,invoice.shop_id,[id])};
     } else {
@@ -114,6 +114,10 @@ export async function GET(_:Request,{params}:{params:Promise<{kind:string;id:str
       const combined=payment.combined_invoices as FieldCollectionLine[]|null;
       const collector=payment.collector||'Not recorded';
       const referenceNotes=payment.reference?['Reference '+payment.reference]:[];
+      const leadershipNotes=[
+        `Principal: ${process.env.BUSINESS_PRINCIPAL?.trim()||'___________________'}`,
+        `Administrator: ${process.env.BUSINESS_ADMINISTRATOR?.trim()||'___________________'}`,
+      ];
       if (combined?.length) {
         const balances=combined.reduce((sum,line)=>({
           before:sum.before+line.balanceBeforeCents,after:sum.after+line.balanceAfterCents,
@@ -124,7 +128,7 @@ export async function GET(_:Request,{params}:{params:Promise<{kind:string;id:str
           metrics:[{label:'Balance before payment',value:money(balances.before/100)},
             {label:'Payment received',value:money(payment.amount)},{label:'Balance immediately after payment',value:money(balances.after/100)}],
           notes:[`Received by ${collector} · ${payment.method}`,`Receipt ${payment.payment_no}`,...referenceNotes,
-            'The receipt table shows balances at collection. The invoice details below show current balances.'],
+            ...leadershipNotes,'The receipt table shows balances at collection. The invoice details below show current balances.'],
           tables:[{title:'Payment allocation by invoice',headers:['Invoice','Due date','Previous balance','Payment applied','Remaining balance'],
             widths:[23,17,20,20,20],rows:combined.map(line=>[line.number,line.dueDate,money(line.balanceBeforeCents/100),
               money(line.appliedCents/100),money(line.balanceAfterCents/100)])},
@@ -132,7 +136,7 @@ export async function GET(_:Request,{params}:{params:Promise<{kind:string;id:str
               combined.filter(line=>!line.invoiceId).map(line=>line.number),payment.created_at)],
         } satisfies FieldPdfDocument;
       }
-      const {rows:allocations} = await tx.query(`SELECT i.id,i.invoice_no,a.amount,i.total-i.paid_total-i.credit_total AS balance
+      const {rows:allocations} = await tx.query(`SELECT i.id,i.invoice_no,a.amount,GREATEST(0,i.total-i.paid_total-i.credit_total) AS balance
         FROM payment_allocations a
         JOIN invoices i ON i.id=a.invoice_id WHERE a.payment_id=$1 ORDER BY i.id`,[id]);
       const balanceAtCollection=typeof payment.balance_after_cents==='number' ? payment.balance_after_cents/100 : null;
@@ -143,7 +147,7 @@ export async function GET(_:Request,{params}:{params:Promise<{kind:string;id:str
           balanceAtCollection!==null
             ? {label:'Balance after this payment',value:money(balanceAtCollection)}
             : {label:'Current invoice balance',value:allocations.length?money(currentBalance):'Not recorded'}],
-        notes:['Payment method '+payment.method,...referenceNotes],
+        notes:['Payment method '+payment.method,...referenceNotes,...leadershipNotes],
         tables:[{title:'Applied to invoices',headers:['Invoice','Amount'],widths:[70,30],
           rows:allocations.map(allocation=>[allocation.invoice_no,money(allocation.amount)])},
           ...await invoiceDetails(tx,payment.shop_id,allocations.map(allocation=>String(allocation.id)))]};

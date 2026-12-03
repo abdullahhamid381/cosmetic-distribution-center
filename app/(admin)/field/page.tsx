@@ -85,7 +85,7 @@ export default async function FieldSales({searchParams}: {searchParams:Promise<{
       FROM field_stock_bookings b JOIN users u ON u.id=b.created_by JOIN shops s ON s.id=b.shop_id
       WHERE b.shop_id=$1 AND ($2::bigint IS NULL OR s.assigned_sales_id=$2)
       ORDER BY b.created_at DESC,b.id DESC LIMIT 40`,params),
-    query(`SELECT i.id,i.invoice_no,i.total,i.total-i.paid_total-i.credit_total AS due,
+    query(`SELECT i.id,i.invoice_no,i.total,GREATEST(0,i.total-i.paid_total-i.credit_total) AS due,
       to_char(i.issue_date,'DD Mon YYYY') AS issued
       FROM invoices i JOIN shops s ON s.id=i.shop_id WHERE i.shop_id=$1
       AND ($2::bigint IS NULL OR s.assigned_sales_id=$2)

@@ -8,6 +8,10 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:migrate:partner-payouts": "node scripts/migrate.mjs --partner-payouts-only",
+    "db:migrate:paid-invoice-returns": "node scripts/migrate.mjs --paid-invoice-returns-only",
+    "db:migrate:shop-refunds": "node scripts/migrate.mjs --shop-refunds-only",
+    "db:migrate:dispatch-dates": "node scripts/migrate.mjs --dispatch-dates-only",
     "db:migrate:sales-team": "node scripts/migrate-sales-team.mjs",
     "db:admin": "node scripts/create-admin.mjs"
   },

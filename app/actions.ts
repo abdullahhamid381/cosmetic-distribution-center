@@ -224,6 +224,10 @@ export async function submitSale(_:SaleFormState,form:FormData):Promise<SaleForm
 const saleLine = z.object({batchId:z.number().int().positive(), quantity:z.number().int().positive(),discountPct:z.number().min(0).max(100).transform(value=>validatePct(value)),secondDiscountPct:z.number().min(0).max(100).transform(value=>validatePct(value)).default(0),costBasis:z.enum(['FULL','MANUFACTURING','BOX']).default('FULL')}).transform(line=>({...line,firstDiscountPct:line.discountPct,discountPct:effectiveShopDiscount(line.discountPct,line.secondDiscountPct)}));
 export async function createSale(form:FormData) {
   const user=await requireRole('ADMIN','MANAGER');
+  const issueDate=pakistanToday();
+  const dispatchDate=str(form,'dispatch_date')||issueDate;
+  try{validDate(dispatchDate);}catch{throw new DispatchValidationError('Enter a valid dispatch date.');}
+  if(dispatchDate>issueDate)throw new DispatchValidationError('The dispatch date cannot be in the future.');
   const shopId=integer(form.get('shop_id'),'Shop');
   const warehouseId=integer(form.get('warehouse_id'),'Warehouse');
   const lines=z.array(saleLine).min(1).max(75).parse(JSON.parse(required(form,'lines')));
@@ -284,10 +288,10 @@ export async function createSale(form:FormData) {
         throw new DispatchValidationError('Dispatch the products and quantities requested in the field booking.');
       }
     }
-    const previous=(await tx.query('SELECT COALESCE(SUM(total-paid_total-credit_total),0) AS due FROM invoices WHERE shop_id=$1',[shopId])).rows[0];
+    const previous=(await tx.query('SELECT COALESCE(SUM(GREATEST(0,total-paid_total-credit_total)),0) AS due FROM invoices WHERE shop_id=$1',[shopId])).rows[0];
     if(Number(shop.credit_limit)>0 && cents(Number(previous.due))+totalC>cents(Number(shop.credit_limit))) throw new DispatchValidationError('Credit limit exceeded. Collect payment or raise approved credit limit.');
-    const delivery=(await tx.query(`INSERT INTO deliveries(shop_id,warehouse_id,created_by)
-      VALUES($1,$2,$3) RETURNING id`,[shopId,warehouseId,user.id])).rows[0];
+    const delivery=(await tx.query(`INSERT INTO deliveries(shop_id,warehouse_id,created_by,dispatch_date)
+      VALUES($1,$2,$3,$4) RETURNING id`,[shopId,warehouseId,user.id,dispatchDate])).rows[0];
     const deliveryId=Number(delivery.id);
     // Serialize public number allocation across shops; internal IDs stay independent.
     await tx.query('SELECT pg_advisory_xact_lock(42190, 1)');
@@ -297,7 +301,6 @@ export async function createSale(form:FormData) {
     )
     UPDATE deliveries SET delivery_no='DEL-'||lpad(number,GREATEST(6,length(number)),'0')
     FROM next_number WHERE id=$1`,[deliveryId]);
-    const issueDate=pakistanToday();
     const invoice=(await tx.query(`INSERT INTO invoices(shop_id,delivery_id,issue_date,due_date,subtotal,discount_total,total,note,created_by)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,[
         shopId,deliveryId,issueDate,invoiceDueDate(issueDate),fromCents(subtotalC),fromCents(subtotalC-totalC),fromCents(totalC),str(form,'note'),user.id])).rows[0];
@@ -319,7 +322,7 @@ export async function createSale(form:FormData) {
       await tx.query("UPDATE field_stock_bookings SET status='FULFILLED',invoice_id=$2,updated_at=now() WHERE id=$1",[bookingId,createdId]);
       await recordFieldAudit(tx,user,'FIELD_FULFILL_BOOKING','field_booking',bookingId,shopId,form,{invoiceId:createdId,deliveryId});
     }
-    await audit(tx,user.id,'CREATE_INVOICE_AND_DISPATCH','invoice',createdId,{deliveryId, total:fromCents(totalC),brokerId,brokerPct,productDiscounts:outgoing.map(l=>({productId:Number(l.batch.product_id),batchId:Number(l.batch.id),shopPercentage:l.pct,firstDiscountPct:l.first,secondDiscountPct:l.second,brokerPercentage:brokerPct,combinedPercentage:l.pct+brokerPct,quantity:l.qty}))});
+    await audit(tx,user.id,'CREATE_INVOICE_AND_DISPATCH','invoice',createdId,{deliveryId,dispatchDate,total:fromCents(totalC),brokerId,brokerPct,productDiscounts:outgoing.map(l=>({productId:Number(l.batch.product_id),batchId:Number(l.batch.id),shopPercentage:l.pct,firstDiscountPct:l.first,secondDiscountPct:l.second,brokerPercentage:brokerPct,combinedPercentage:l.pct+brokerPct,quantity:l.qty}))});
   });
   done('/invoices/'+createdId);
 }
@@ -394,7 +397,7 @@ async function saveInvoicePayment(form:FormData,user:CurrentUser,field:boolean) 
     if(remaining!==0) throw new Error('Payment allocation failed');
     if(receipt)await savePaymentReceipt(tx,paymentId,receipt,user.id);
     const shopBalanceAfterCents=invoiceId===null?totalDue-amountC:cents(Number((await tx.query(
-      'SELECT COALESCE(SUM(total-paid_total-credit_total),0) AS balance FROM invoices WHERE shop_id=$1',
+      'SELECT COALESCE(SUM(GREATEST(0,total-paid_total-credit_total)),0) AS balance FROM invoices WHERE shop_id=$1',
       [shopId],
     )).rows[0].balance));
     if(fieldAccess) await fieldAccess.recordFieldAudit(tx,user,'FIELD_COLLECT_PAYMENT','payment',paymentId,shopId,form,
@@ -418,8 +421,8 @@ export async function createReturn(form:FormData) {
     const returned=(await tx.query('SELECT COALESCE(SUM(quantity),0) AS qty FROM sales_return_items WHERE invoice_item_id=$1',[itemId])).rows[0];
     if(Number(returned.qty)+qty>Number(item.quantity)) throw new Error('Return exceeds originally invoiced quantity');
     const creditC=cents(Number(item.applied_unit_price))*qty;
-    const openC=cents(Number(item.total)-Number(item.paid_total)-Number(item.credit_total));
-    if(creditC>openC) throw new Error('Return credit exceeds outstanding invoice. A refund/credit-balance workflow is required for paid amounts.');
+    if(creditC<=0||creditC>cents(Number(item.total))-cents(Number(item.credit_total)))
+      throw new Error('Return credit must be positive and within the remaining invoice value.');
     const b=(await tx.query('SELECT * FROM batches WHERE id=$1 FOR UPDATE',[item.batch_id])).rows[0];
     if(!b) throw new Error('Original inventory batch not found');
     const ret=(await tx.query(`INSERT INTO sales_returns(invoice_id,shop_id,reason,total_credit,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id`,

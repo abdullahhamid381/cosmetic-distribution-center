@@ -1,4 +1,5 @@
 import {query} from './db';
+import {shopRefundMovements} from './shop-refunds';
 export async function dashboardActivity(from:string|null,to:string) {
  const params=[from,to];
  const [row]=await query(`WITH local_lines AS (
@@ -19,6 +20,7 @@ export async function dashboardActivity(from:string|null,to:string) {
  ) SELECT
   (SELECT COALESCE(SUM(total),0) FROM invoices WHERE ($1::date IS NULL OR issue_date >= $1) AND issue_date <= $2::date) AS sales,
   (SELECT COALESCE(SUM(amount),0) FROM payments WHERE ($1::date IS NULL OR payment_date >= $1) AND payment_date <= $2::date) AS collected,
+  (SELECT -COALESCE(SUM(signed_amount),0) FROM (${shopRefundMovements}) refunds WHERE ($1::date IS NULL OR transaction_date >= $1) AND transaction_date <= $2::date) AS shop_refunded,
   (SELECT COALESCE(SUM(total_credit),0) FROM sales_returns WHERE ($1::date IS NULL OR (created_at AT TIME ZONE 'Asia/Karachi')::date >= $1) AND (created_at AT TIME ZONE 'Asia/Karachi')::date <= $2::date) AS return_credit,
   (SELECT COALESCE(SUM((ii.applied_unit_price-ii.unit_cost)*ii.quantity),0) FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE ($1::date IS NULL OR i.issue_date >= $1) AND i.issue_date <= $2::date) AS gross_before_returns,
   (SELECT COALESCE(SUM(ii.unit_cost*ri.quantity),0) FROM sales_return_items ri JOIN sales_returns r ON r.id=ri.return_id JOIN invoice_items ii ON ii.id=ri.invoice_item_id WHERE ($1::date IS NULL OR (r.created_at AT TIME ZONE 'Asia/Karachi')::date >= $1) AND (r.created_at AT TIME ZONE 'Asia/Karachi')::date <= $2::date) AS returned_costs,

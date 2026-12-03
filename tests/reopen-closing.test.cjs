@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript');
 function load(file,deps={}){const out={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(name=>deps[name]||require(name),out);return out;}
 const helpers=load('lib/monthly-statement.ts');
-const financeHelpers=load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':helpers});
+const financeHelpers=load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':helpers});
 function harness({whole=false,fail=false}={}){
  const calls=[],state={closed:false,archive:[],rolledBack:false};
  const actions=load('app/monthly-closing-actions.ts',{

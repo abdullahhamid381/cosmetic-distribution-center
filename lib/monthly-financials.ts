@@ -1,6 +1,7 @@
 import {query} from './db';
 import type {PoolClient,QueryResultRow} from 'pg';
 import {monthlyRange} from './monthly-statement';
+import {shopRefundMovements} from './shop-refunds';
 
 export type MonthlyFinancials={
  scopeShop:string|null;from:string;through:string;sales:number;returnCredits:number;dispatchedCost:number;returnedCost:number;netGoodsCost:number;businessExpenses:number;deductedExpenses:number;netProfit:number;received:number;
@@ -67,9 +68,19 @@ export async function monthlyFinancials(month:string,shop:string|null=null,clien
    CASE WHEN p.kind='COLLECTION' THEN p.amount ELSE -p.amount END,COALESCE(u.full_name,'Not recorded'),'CO-'||o.id
    FROM customer_order_payments p JOIN customer_orders o ON o.id=p.order_id LEFT JOIN users u ON u.id=p.created_by
    WHERE $3::bigint IS NULL AND o.agent_id IS NULL AND p.payment_date >= $1 AND p.payment_date < $2
+   UNION ALL
+   SELECT r.kind||'-'||r.id,
+   'RFD-'||lpad(r.id::text,GREATEST(6,length(r.id::text)),'0')||CASE WHEN r.kind='shop_refund_reversal' THEN ' (reversal)' ELSE '' END,
+   to_char(r.transaction_date,'YYYY-MM-DD'),s.shop_name,r.method,r.reference,r.note,
+   r.signed_amount,COALESCE(u.full_name,'Not recorded'),i.invoice_no
+   FROM (${shopRefundMovements}) r JOIN invoices i ON i.id=r.invoice_id JOIN shops s ON s.id=i.shop_id
+   LEFT JOIN users u ON u.id=r.created_by
+   WHERE r.transaction_date >= $1::date AND r.transaction_date < $2::date AND ($3::bigint IS NULL OR i.shop_id=$3)
    ORDER BY date,payment_no`),
   run(`SELECT
    COALESCE((SELECT SUM(amount) FROM payments WHERE payment_date<$1::date AND ($2::bigint IS NULL OR shop_id=$2)),0)
+   +COALESCE((SELECT SUM(r.signed_amount) FROM (${shopRefundMovements}) r JOIN invoices i ON i.id=r.invoice_id
+    WHERE r.transaction_date<$1::date AND ($2::bigint IS NULL OR i.shop_id=$2)),0)
    -COALESCE((SELECT SUM(ii.quantity*ii.unit_cost) FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.issue_date<$1::date AND ($2::bigint IS NULL OR i.shop_id=$2)),0)
    +COALESCE((SELECT SUM(ri.quantity*ii.unit_cost) FROM sales_return_items ri JOIN invoice_items ii ON ii.id=ri.invoice_item_id JOIN sales_returns r ON r.id=ri.return_id WHERE (r.created_at AT TIME ZONE 'Asia/Karachi')::date<$1::date AND ($2::bigint IS NULL OR r.shop_id=$2)),0)
    +CASE WHEN $2::bigint IS NULL THEN

@@ -13,10 +13,11 @@ export default async function PrintPayment({params}:{params:Promise<{id:string}>
    WHERE p.id=$1 AND ($2::bigint IS NULL OR (s.active AND s.assigned_sales_id=$2 AND p.created_by=$2))`,
    [id,user.role==='SALES'?user.id:null]);
  if(!p)notFound();
- const allocations=await query(`SELECT a.amount,i.invoice_no,i.total,i.total-i.paid_total-i.credit_total AS balance
+ const allocations=await query(`SELECT a.amount,i.invoice_no,i.total,GREATEST(0,i.total-i.paid_total-i.credit_total) AS balance
    FROM payment_allocations a JOIN invoices i ON i.id=a.invoice_id WHERE a.payment_id=$1 ORDER BY i.id`,[id]);
  const bank=await bankSettings();
- return <PaymentReceiptDocument bank={bank} business={{name:process.env.BUSINESS_NAME||'HH MEDICS',address:process.env.BUSINESS_ADDRESS||'Bhakkar, Pakistan',phone:process.env.BUSINESS_PHONE||''}}
+ return <PaymentReceiptDocument bank={bank} business={{name:process.env.BUSINESS_NAME||'HH MEDICS',address:process.env.BUSINESS_ADDRESS||'Bhakkar, Pakistan',phone:process.env.BUSINESS_PHONE||'',
+ principal:process.env.BUSINESS_PRINCIPAL?.trim()||'',administrator:process.env.BUSINESS_ADMINISTRATOR?.trim()||''}}
  payment={{id:Number(p.id),number:String(p.payment_no||`PAY-${p.id}`),date:p.receipt_date,amount:Number(p.amount),method:p.method,reference:p.reference||'',note:p.note||'',staff:p.staff||'',shop:p.shop_name,contact:p.contact_name||'',address:[p.address,p.city].filter(Boolean).join(', '),phone:p.phone||''}}
  allocations={allocations.map(a=>({number:String(a.invoice_no),amount:Number(a.amount),total:Number(a.total),balance:Number(a.balance)}))}/>;
 }

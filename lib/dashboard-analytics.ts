@@ -1,7 +1,9 @@
 import {query} from './db';
+import {shopRefundMovements} from './shop-refunds';
 
 export async function dashboardAnalytics(from:string|null,to:string,period:string){
- const daily=['today','week','month'].includes(period);
+ const daily=['today','week','month'].includes(period) ||
+  (period==='custom' && from!==null && Date.parse(to)-Date.parse(from)<60*86_400_000);
  const params=[from,to,daily?'day':'month'];
  const [activity,products,cities,payments]=await Promise.all([
   query<{bucket:string;sales:string;collected:string}>(`WITH bounds AS (
@@ -11,9 +13,13 @@ export async function dashboardAnalytics(from:string|null,to:string,period:strin
   ), sales AS (
    SELECT date_trunc($3,issue_date) AS bucket,SUM(total) AS amount FROM invoices,bounds
    WHERE issue_date BETWEEN start_date AND end_date GROUP BY 1
+  ), cash_movements AS (
+   SELECT payment_date AS transaction_date,amount AS signed_amount FROM payments
+   UNION ALL
+   SELECT transaction_date,signed_amount FROM (${shopRefundMovements}) refunds
   ), receipts AS (
-   SELECT date_trunc($3,payment_date) AS bucket,SUM(amount) AS amount FROM payments,bounds
-   WHERE payment_date BETWEEN start_date AND end_date GROUP BY 1
+   SELECT date_trunc($3,transaction_date) AS bucket,SUM(signed_amount) AS amount FROM cash_movements,bounds
+   WHERE transaction_date BETWEEN start_date AND end_date GROUP BY 1
   ) SELECT to_char(b.bucket,'YYYY-MM-DD') AS bucket,COALESCE(s.amount,0) AS sales,COALESCE(r.amount,0) AS collected
   FROM buckets b LEFT JOIN sales s USING(bucket) LEFT JOIN receipts r USING(bucket) ORDER BY b.bucket`,params),
   query<{id:string;name:string;sku:string;units:string}>(`SELECT p.id,p.name,p.sku,SUM(ii.quantity-COALESCE(r.units,0)) AS units

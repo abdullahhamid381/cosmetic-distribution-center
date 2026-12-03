@@ -3,12 +3,12 @@ import type { QueryResultRow } from 'pg';
 export async function dashboardTotals() {
   const [counts] = await query(`SELECT
    (SELECT COALESCE(SUM(quantity_on_hand),0) FROM batches) AS units,
-   (SELECT COALESCE(SUM(total-paid_total-credit_total),0) FROM invoices) AS pending`);
+   (SELECT COALESCE(SUM(GREATEST(0,total-paid_total-credit_total)),0) FROM invoices) AS pending`);
   return counts;
 }
 export async function listProducts() { return query(`SELECT p.*,m.name as manufacturer, COALESCE(SUM(b.quantity_on_hand),0)::int AS stock FROM products p LEFT JOIN manufacturers m ON m.id=p.manufacturer_id LEFT JOIN batches b ON b.product_id=p.id GROUP BY p.id,m.name ORDER BY p.id DESC`); }
-export async function listShops() {return query(`SELECT s.*, COALESCE((SELECT SUM(i.total-i.paid_total-i.credit_total) FROM invoices i WHERE i.shop_id=s.id),0) AS pending, COALESCE((SELECT SUM(i.total) FROM invoices i WHERE i.shop_id=s.id),0) AS invoiced FROM shops s ORDER BY s.id DESC`);}
-export async function shopBalances() {return query(`SELECT s.id,s.shop_name,s.phone,s.city,s.default_discount, COALESCE(SUM(i.total),0) AS sales,COALESCE(SUM(i.paid_total),0) AS collected, COALESCE(SUM(i.credit_total),0) AS credits,COALESCE(SUM(i.total-i.paid_total-i.credit_total),0) AS pending FROM shops s LEFT JOIN invoices i ON i.shop_id=s.id GROUP BY s.id ORDER BY pending DESC`);}
+export async function listShops() {return query(`SELECT s.*, COALESCE((SELECT SUM(GREATEST(0,i.total-i.paid_total-i.credit_total)) FROM invoices i WHERE i.shop_id=s.id),0) AS pending, COALESCE((SELECT SUM(i.total) FROM invoices i WHERE i.shop_id=s.id),0) AS invoiced FROM shops s ORDER BY s.id DESC`);}
+export async function shopBalances() {return query(`SELECT s.id,s.shop_name,s.phone,s.city,s.default_discount, COALESCE(SUM(i.total),0) AS sales,COALESCE(SUM(i.paid_total),0) AS collected, COALESCE(SUM(i.credit_total),0) AS credits,COALESCE(SUM(GREATEST(0,i.total-i.paid_total-i.credit_total)),0) AS pending FROM shops s LEFT JOIN invoices i ON i.shop_id=s.id GROUP BY s.id ORDER BY pending DESC`);}
 export async function warehouses() {return query('SELECT * FROM warehouses WHERE active=true ORDER BY name');}
 export async function manufacturers() {return query('SELECT * FROM manufacturers ORDER BY name');}
 export async function lastInvoices() {return query(`SELECT i.*,s.shop_name FROM invoices i JOIN shops s ON s.id=i.shop_id ORDER BY i.id DESC LIMIT 50`);}

@@ -6,6 +6,10 @@
 .overview-heading h1 { margin: 0; font-size: clamp(24px, 2.25vw, 32px); letter-spacing: -0.045em; line-height: 1.15; font-weight: 680; }
 .overview-heading p, .overview-panel-heading p { color: var(--overview-muted); margin: 6px 0 0; font-size: 13px; }
 .overview-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+.overview-date-filter, .overview-date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.overview-date-range label { display: flex; align-items: center; gap: 6px; color: var(--overview-muted); font-size: 13px; }
+.overview-date-range input { min-height: 42px; padding: 0 8px; border: 1px solid var(--overview-border); border-radius: 9px; background: var(--overview-panel); color: var(--overview-ink); }
+.overview-date-range button { border: 0; cursor: pointer; }
 .overview .period-select,
 .overview-download { min-height: 42px; border-radius: 9px; padding: 0 12px; font-size: 13px; font-weight: 650; }
 .overview .period-select { color: var(--overview-muted); border-color: var(--overview-border); }

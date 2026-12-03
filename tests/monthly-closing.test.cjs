@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const ts=require('typescript');
 function load(file,deps={}){const out={};new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(name=>deps[name]||require(name),out);return out;}
 const helpers=load('lib/monthly-statement.ts');
-const financeHelpers=load('lib/monthly-financials.ts',{'./db':{},'./monthly-statement':helpers});
+const financeHelpers=load('lib/monthly-financials.ts',{'./db':{},'./shop-refunds':load('lib/shop-refunds.ts',{'./db':{}}),'./monthly-statement':helpers});
 const old={id:'1',invoice_no:'INV-OLD',shop_id:'1',shop_name:'Shop One',issue_date:'2026-09-01',original:'12000',opening:'10000',received:'3000',credits:'500',closing:'6500'};
 const current={id:'2',invoice_no:'INV-NEW',shop_id:'1',shop_name:'Shop One',issue_date:'2026-10-01',original:'5000',opening:'0',received:'1000',credits:'200',closing:'3800'};
 
